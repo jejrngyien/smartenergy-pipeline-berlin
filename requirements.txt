@@ -1,0 +1,7 @@
+pandas>=2.1
+numpy>=1.26
+scikit-learn>=1.4
+sqlalchemy>=1.4
+psycopg2-binary>=2.9
+dash>=2.16
+plotly>=5.20
