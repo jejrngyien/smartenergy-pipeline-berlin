@@ -1,0 +1,6 @@
+# pandas, SQLAlchemy 1.4 und psycopg2 bringt das Airflow-Image bereits mit;
+# der Projektcode ist mit SQLAlchemy 1.4 und 2.x kompatibel.
+FROM apache/airflow:2.9.3-python3.11
+
+USER airflow
+RUN pip install --no-cache-dir scikit-learn
