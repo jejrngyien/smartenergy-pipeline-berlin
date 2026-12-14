@@ -1,0 +1,30 @@
+# Databricks Asset Bundle: Job mit drei Notebook-Tasks (Bronze -> Silver -> Gold).
+# Deploy: `databricks bundle deploy`, Start: `databricks bundle run smartenergy_daily`.
+bundle:
+  name: smartenergy-pipeline-berlin
+
+targets:
+  dev:
+    mode: development
+    default: true
+
+resources:
+  jobs:
+    smartenergy_daily:
+      name: smartenergy_daily
+      schedule:
+        quartz_cron_expression: "0 15 6 * * ?"   # täglich 06:15
+        timezone_id: Europe/Berlin
+        pause_status: PAUSED
+      tasks:
+        - task_key: bronze_ingest
+          notebook_task:
+            notebook_path: ./databricks/01_bronze_ingest.py
+        - task_key: silver_clean
+          depends_on: [{ task_key: bronze_ingest }]
+          notebook_task:
+            notebook_path: ./databricks/02_silver_clean.py
+        - task_key: gold_forecast
+          depends_on: [{ task_key: silver_clean }]
+          notebook_task:
+            notebook_path: ./databricks/03_gold_forecast.py
