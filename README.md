@@ -29,7 +29,7 @@ Datenpipeline und Day-Ahead-Lastprognose für den Berliner Strombedarf: **Airflo
 pip install -e ".[dev]"
 python -m smartenergy.cli demo      # Bootstrap (2 Jahre), Training, Prognose
 python -m smartenergy.dashboard     # http://localhost:8050
-pytest -q                           # 22 Tests
+pytest -q                           # 22 Tests (+7 mit PySpark)
 ```
 
 ### Mit Docker (TimescaleDB + Airflow + Dashboard)
@@ -84,9 +84,45 @@ src/smartenergy/
   pipeline.py                 Pipeline-Schritte (Ingestion, Bootstrap, Prognose)
   dashboard.py                Plotly-Dash-App
   cli.py                      Kommandozeile
-tests/                        22 Tests (pytest, SQLite)
+  lakehouse.py                Bronze/Silver/Gold-Logik für Databricks (PySpark)
+databricks/                   Notebooks (Bronze, Silver, Gold) und SQL für Dashboards
+databricks.yml                Databricks Asset Bundle (täglicher Job)
+tests/                        29 Tests (pytest; 7 davon mit PySpark)
 docker-compose.yml            TimescaleDB, Airflow, Dashboard
 ```
+
+## Databricks-Variante (Lakehouse)
+
+Dieselbe Pipeline läuft zusätzlich auf **Databricks** (ausgelegt für die kostenlose Free Edition, nur Serverless). Statt TimescaleDB liegen die Daten als **Delta-Tabellen** im Unity Catalog, aufgeteilt nach der Medallion-Architektur:
+
+```
+ Quelle ──► bronze_measurements ──► silver_measurements ──► gold_forecasts
+ (synth./     Rohdaten, nur          1 Wert pro Stunde,       gold_model_metrics
+  CSV)        anhängen, mit          Qualitätsregeln,         gold_daily_load
+              _batch_id              MERGE (idempotent)
+                                          │
+                                          ├──► silver_quarantine  (verletzte Regeln je Zeile)
+                                          └──► dq_runs            (Kennzahlen je Lauf, Abbruch unter 95 % gültig)
+```
+
+| Schritt | Airflow-Variante | Databricks-Variante |
+|---|---|---|
+| Orchestrierung | DAG `smartenergy_daily` | Job mit 3 Notebook-Tasks (`databricks.yml`, Asset Bundle) |
+| Speicher | TimescaleDB-Hypertable | Delta-Tabellen im Unity Catalog |
+| Idempotenz | `INSERT ... ON CONFLICT` | `MERGE INTO` |
+| Datenqualität | Upsert verhindert Duplikate | Deduplizierung, Regeln, Quarantäne, Lückenprüfung, Qualitätsschwelle |
+| Modell | `smartenergy.model` | derselbe Code, unverändert |
+| Auswertung | Plotly Dash | SQL-Abfragen (`databricks/sql/`) für AI/BI-Dashboard oder Power BI |
+
+Die Fachlogik steckt in `src/smartenergy/lakehouse.py` und ist mit lokalem PySpark getestet (`pip install -e ".[dev,spark]"`, `pytest tests/test_lakehouse.py`). Die Notebooks rufen sie nur auf.
+
+**Einrichten:**
+1. Kostenloses Konto in der Databricks Free Edition anlegen.
+2. *Workspace → Create → Git folder* und dieses Repo verbinden.
+3. `databricks/01_bronze_ingest.py` öffnen und mit `inject_issues = true` laufen lassen, danach `02_silver_clean.py` und `03_gold_forecast.py`.
+4. Für den täglichen Lauf: Job aus `databricks.yml` deployen (`databricks bundle deploy`) oder in der Oberfläche anlegen.
+
+Mit `inject_issues = true` baut Bronze absichtlich doppelte Zeitstempel, negative Lastwerte und eine Lücke ein. In `dq_runs` und `silver_quarantine` sieht man dann, was Silver erkannt und aussortiert hat.
 
 ## Eigene Daten
 
@@ -102,7 +138,8 @@ Der CSV-Adapter erwartet die Spalten `timestamp` und `load_mw` (optional `temper
 - Echte Daten: SMARD-Last und Wetter von Open-Meteo statt synthetischer Werte
 - Feiertagskalender als zusätzliche Features
 - Quantilsprognosen für Unsicherheitsbänder
-- Modellversionierung und Experiment-Tracking mit MLflow
+- Modellversionierung und Experiment-Tracking mit MLflow (in Databricks bereits integriert)
+- Databricks: inkrementelle Verarbeitung von Bronze (Auto Loader oder Change Data Feed) statt Vollscan
 
 ## Lizenz
 
